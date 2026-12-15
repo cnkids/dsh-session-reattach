@@ -39,7 +39,9 @@ function fakeCtx(options = {}) {
     fakeEntity('w2', 'beta', OTHER_PATH, [], log),
   ];
   const ctx = {
-    connection: { requestRejection: () => options.rejection },
+    connection: {
+      admit: () => (options.rejection === undefined ? { peer: { id: 'test-peer' } } : { rejection: options.rejection }),
+    },
     webServer: {
       register: (route) => {
         registered.routes.push(route);
@@ -85,6 +87,8 @@ test('apply 注册一条前缀路由与一个命令，并登记可回收的 effe
   assert.equal(registered.routes.length, 1);
   assert.equal(registered.routes[0].kind, 'prefix');
   assert.equal(registered.routes[0].path, ROUTE_PATH);
+  // DSH ≥ 0.2.2 起路由默认 auth=required；显式声明，防止上游默认值被改时静默失守。
+  assert.equal(registered.routes[0].auth, 'required');
   assert.equal(registered.commands.length, 1);
   assert.equal(registered.commands[0].name, 'reattach');
   assert.equal(registered.effects.length, 2);

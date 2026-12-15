@@ -146,7 +146,7 @@ dsh plugin --profile web add "link:$(pwd)"
 
 这是一条**会写工作区归属**的通道，所以边界要说清楚，而不是笼统说「安全」：
 
-1. **请求信任** —— 路由与 `/api` 用的是**同一套**守卫：`Host` 必须是回环或受信、`Origin` 存在时必须与 Host 同源、`Sec-Fetch-Site: cross-site` 直接拒，之后还要过浏览器认证。实测未认证 / 跨源 / `Origin: null` / 伪造 Host 一律 401/403，且**先拒绝、后不解析业务体**（审计对运行中的宿主实测）。
+1. **请求信任** —— 路由自带 `auth: 'required'`（DSH ≥ 0.2.2 起 WebServer 路由默认要求认证）：`Host` 必须是回环或受信、`Origin` 存在时必须与 Host 同源、`Sec-Fetch-Site: cross-site` 直接拒，之后还要过浏览器认证；插件内还叠了一层 `connection.admit` 兜底（DSH ≥ 0.2.2-rc.2 起取代了 `requestRejection`）。实测未认证 / 跨源 / `Origin: null` / 伪造 Host 一律 401/403，且**先拒绝、后不解析业务体**（审计对运行中的宿主实测）。
 2. **默认不写** —— 只有显式 `"dryRun": false` 才落盘；类型混淆打不开这个开关。
 3. **失败关闭** —— 清槽位失败就放弃 attach；计划数据形状不对时前端不猜落点；上游改了侧边栏 DOM，拖拽整体静默。
 4. **不越权** —— 只用 `attachSession` / `detachSession`，不写文件、不起子进程、不联网。
@@ -154,7 +154,7 @@ dsh plugin --profile web add "link:$(pwd)"
 **说清楚代价与做不到什么**：
 
 - **它会 mutate 非目标工作区**：归位一条会话时，插件对每个非目标工作区调用一次 `detachSession`；DSH 的 `mutate` 会顺带**持久剪枝**该工作区里「已索引 cwd 与记录不符」的候选。剪枝判据是**持久事实**（会话头没有 cwd、或 cwd 解析到别处），不是「目录暂时不可达」，所以外置卷临时卸载不会掉归属；而被剪掉的会话在目录恢复后会被本插件重新归位。**不这么做**的替代方案是留下双归属，让下次启动 `validateStoredState` 直接抛错。
-- **它靠侧边栏的结构工作**：会话行锚点 `[role="treeitem"][aria-selected]`、工作区分组行锚点 `[role="treeitem"][aria-expanded][draggable="true"]`，以及内置 `onDragStart` 把会话 id 写进 `dataTransfer` 的 `text/plain` 这一行为。上游改了其中任何一处，**拖拽会静默失效**（识别不到就什么都不做），`/reattach` 命令不受影响。
+- **它靠侧边栏的结构工作**：会话行锚点 `[role="treeitem"][aria-selected]`、工作区分组行锚点 `[role="treeitem"][aria-expanded][draggable="true"]`，以及内置 `onDragStart` 把会话 id 写进 `application/x-dsh-session` 这一行为（当前 DSH 一直写它；`text/plain` 仅在会话可重排时附带，插件先读前者、再回退后者）。上游改了其中任何一处，**拖拽会静默失效**（识别不到就什么都不做），`/reattach` 命令不受影响。
 - **分组靠标题匹配**：DOM 行不携带工作区 id，只能按可见标题匹配。标题重复时可能高亮到同名的另一个分组 —— 那种情况下宿主仍会拒绝并给出「只能归位到 X」，最坏结果是一句明确报错。
 - **`/state` 的成本与调用方相同源**：每次请求对每个会话做 `realpath` + `stat`（本机 78 会话约 10 ms 量级）。宿主侧刻意不加缓存（缓存会把刚变化的归属喂给写入判定，让一次合法归位变成失败）；调用方必须已认证，而同源脚本本就能调 `/api` 做成本更高的事。
 
@@ -271,6 +271,7 @@ git tag v0.1.1 && git push origin v0.1.1
 
 | 版本 | 变更 |
 | --- | --- |
+| **0.1.3** | 适配 DSH ≥ 0.2.2（实测 0.3.0-rc.2）：HTTP 守卫从 `connection.requestRejection` 迁到 `connection.admit`（上游 0.2.2-rc.2 已移除前者，未更新时每次归位都会 500）；路由显式声明 `auth: 'required'`（WebServer 自 0.2.2 起默认要求认证）；浏览器拖拽读取改为 `application/x-dsh-session` 优先、`text/plain` 回退（0.3.0 侧边栏不再总是写 text/plain，未分组会话会缺）；README 同步。用例 121 → 123 |
 | **0.1.2** | 只改文档与仓库形态：安全审计产物（报告 + 8 条 PoC）移出仓库改为本地维护，README 不再指向仓库内路径、CI 取消审计步骤；测试夹具里的真实会话 id 换成合成 UUID。`lib/` 无改动；相对 0.1.1，发布物只差 README 与版本号 |
 | **0.1.1** | 安全审计落地：体积超限不再拆连接（413 必达）、路由加错误边界（宿主故障回可诊断的 JSON 500 而不是空 400）、会话数量截断如实上报（不再谎报「没有可归位的会话」）；完成安全审计（8 条 PoC：真 socket、真实 `WorkspaceEntity`、运行中宿主的守卫探测；产物不随仓库分发）；README 按 `dsh-palimpsest` 版式重排并补安全边界；用例 105 → 121 |
 | **0.1.0** | 首个版本：宿主侧归位核心（realpath 同 canon 判定、五类分类、先 detach 后 attach）、HTTP 路由（复用 `/api` 守卫、默认 dry-run）、`/reattach [apply] [subagents]` 命令、浏览器半边拖拽落点（预筛高亮 + 提示条）、零运行时依赖 |

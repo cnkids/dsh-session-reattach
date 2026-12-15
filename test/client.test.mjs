@@ -78,12 +78,13 @@ function jsonResponse(payload, status = 200) {
   return { ok: status < 400, status, json: async () => payload };
 }
 
-/** 造一次拖拽事件。 */
-function dragEvent(target, sessionId) {
+/** 造一次拖拽事件；data 缺省时同时写入新旧两种 MIME（模拟真实侧边栏）。 */
+function dragEvent(target, sessionId, data) {
+  const payload = data ?? { 'application/x-dsh-session': sessionId, 'text/plain': sessionId };
   return {
     target,
     defaultPrevented: false,
-    dataTransfer: { dropEffect: 'none', getData: () => sessionId },
+    dataTransfer: { dropEffect: 'none', getData: (type) => payload[type] ?? '' },
     preventDefault() {
       this.defaultPrevented = true;
     },
@@ -149,6 +150,20 @@ test('bundle 以包名注册，并导出 apply', async () => {
   assert.equal(env.sandbox.registration.id, 'dsh-session-reattach');
   assert.equal(typeof env.module.apply, 'function');
   assert.deepEqual([...env.document.listeners.keys()].sort(), ['dragend', 'dragover', 'dragstart', 'drop']);
+});
+
+test('新版侧边栏只写 application/x-dsh-session 时仍能识别拖拽', async () => {
+  const env = await mount();
+  env.document.listeners.get('dragstart')[0](dragEvent(env.sessionRow, undefined, { 'application/x-dsh-session': SESSION }));
+  await flush();
+  assert.equal(env.betaGroup.classList.contains('dsr-reattach-target'), true);
+});
+
+test('旧版侧边栏只写 text/plain 时回退也能识别', async () => {
+  const env = await mount();
+  env.document.listeners.get('dragstart')[0](dragEvent(env.sessionRow, undefined, { 'text/plain': SESSION }));
+  await flush();
+  assert.equal(env.betaGroup.classList.contains('dsr-reattach-target'), true);
 });
 
 test('拖拽会话行时高亮 cwd 匹配的那个分组', async () => {

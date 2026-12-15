@@ -5,8 +5,9 @@
 // 本文件不要写 import / export。
 //
 // 设计边界：只做「事件代理 + 落点判定 + 结果提示」，不接管内置拖拽。
-// 内置侧边栏把会话 id 写进了 dataTransfer 的 text/plain（Rows 的 onDragStart），
-// 我们只读不写；同组排序仍然完全由内置实现处理。
+// 内置侧边栏的会话行拖拽把 id 写进 `application/x-dsh-session`（0.3.0-rc.2 实测每次都写；
+// 旧版的 text/plain 仅在会话可重排时附带，ungrouped / 无权限的会话不保证有）。
+// 两个都读、先读 MIME 再回退 text/plain；我们只读不写；同组排序仍然完全由内置实现处理。
 
 /** 允许放置时给分组行加的类名。 */
 const HIGHLIGHT_CLASS = 'dsr-reattach-target';
@@ -124,17 +125,20 @@ function stateOf() {
   return stateCache?.state;
 }
 
-/** 从拖拽数据里读会话 id；只接受 UUID 形状。 */
+/** 从拖拽数据里读会话 id：先读 application/x-dsh-session，再回退 text/plain；只接受 UUID 形状。 */
 function readSessionId(event) {
   const data = event?.dataTransfer;
   if (data === undefined || data === null) return undefined;
-  let text;
-  try {
-    text = data.getData('text/plain');
-  } catch {
-    return undefined;
+  for (const type of [SESSION_DRAG_TYPE, 'text/plain']) {
+    let text;
+    try {
+      text = data.getData(type);
+    } catch {
+      continue;
+    }
+    if (isSessionId(text)) return text.trim();
   }
-  return isSessionId(text) ? text.trim() : undefined;
+  return undefined;
 }
 
 /** 高亮当前拖拽会话该去的那个分组。 */
